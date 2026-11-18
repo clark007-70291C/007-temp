@@ -46,7 +46,7 @@ pros::MotorGroup rightMotors({19, 20}, pros::MotorGearset::blue);
 pros::Imu imu(1);
 
 // Odometry tracking wheels. Offsets are measured from the robot's center.
-pros::Rotation verticalEnc(19);
+pros::Rotation verticalEnc(17);
 pros::Rotation horizontalEnc(18);
 lemlib::TrackingWheel vertical(&verticalEnc, lemlib::Omniwheel::NEW_275, 0.0);
 lemlib::TrackingWheel horizontal(&horizontalEnc, lemlib::Omniwheel::NEW_275, -2.0);
@@ -169,6 +169,7 @@ void autonomousClose() {
 
 // Far-side autonomous path.
 void autonomousFar() {
+
     purepursuit::execute({
 {0.0 , 0.0},
 {0.0 , 0.0, purepursuit::execute([] { liftpid::moveTo(liftpid::FIRST); })},

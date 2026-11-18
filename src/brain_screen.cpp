@@ -41,6 +41,7 @@ lv_obj_t* selectorTempsButton = nullptr;
 lv_obj_t* matrixTempsButton = nullptr;
 lv_obj_t* selectorPidTunerButton = nullptr;
 lv_obj_t* matrixPidTunerButton = nullptr;
+lv_obj_t* pidNavigationButtons[3]{};
 std::atomic<bool> pidTunerDisabledForCompetition{false};
 lv_obj_t* pidPoseLabels[3]{};
 lv_obj_t* pidGainLabels[2][2]{};
@@ -81,6 +82,40 @@ AutonRoutine autonRoutineOptions[] = {
     AutonRoutine::FAR,
     AutonRoutine::SKILLS
 };
+enum class AutonCategory : std::uint8_t {
+    QUALS,
+    ELIMS
+};
+struct AutonChoiceSelection {
+    AutonCategory category;
+    std::uint8_t index;
+};
+constexpr const char* autonChoiceNames[2][4] = {
+    {"3 Close", "SAWP", "3 Far", "3 2 Goal"},
+    {"Elims 1", "Elims 2", "Elims 3", "Skills"}
+};
+constexpr AutonRoutine autonChoiceRoutes[2][4] = {
+    {AutonRoutine::CLOSE, AutonRoutine::CLOSE,
+     AutonRoutine::FAR, AutonRoutine::FAR},
+    {AutonRoutine::CLOSE, AutonRoutine::FAR,
+     AutonRoutine::CLOSE, AutonRoutine::SKILLS}
+};
+AutonCategory autonCategories[] = {
+    AutonCategory::QUALS,
+    AutonCategory::ELIMS
+};
+AutonChoiceSelection displayedAutonChoices[4]{};
+lv_obj_t* autonCategoryButtons[2]{};
+lv_obj_t* autonCategoryLabels[2]{};
+lv_obj_t* autonChoiceButtons[4]{};
+lv_obj_t* autonChoiceLabels[4]{};
+AutonCategory activeAutonCategory = AutonCategory::QUALS;
+AutonCategory selectedAutonCategory = AutonCategory::QUALS;
+std::uint8_t selectedAutonChoice = 0;
+
+void openPidTuner(lv_event_t* event);
+void createMatrixRainScreen();
+void addNavigationSidebar(lv_obj_t* screen, std::uint8_t pageIndex);
 
 std::int32_t selectorCenteredButtonX() {
     return (lv_obj_get_width(autonSelectorScreen) - 90) / 2;
@@ -173,8 +208,8 @@ void openPidTuner(lv_event_t* event) {
         lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 5);
         lv_obj_set_style_text_color(title, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
 
-        constexpr std::int32_t poseLabelX[] = {8, 82, 156};
-        constexpr std::int32_t poseLabelWidth[] = {68, 68, 84};
+        constexpr std::int32_t poseLabelX[] = {128, 196, 264};
+        constexpr std::int32_t poseLabelWidth[] = {64, 64, 84};
         for (std::uint8_t i = 0; i < 3; ++i) {
             pidPoseLabels[i] = lv_label_create(pidTunerScreen);
             lv_obj_set_pos(pidPoseLabels[i], poseLabelX[i], 32);
@@ -184,7 +219,7 @@ void openPidTuner(lv_event_t* event) {
         }
 
         const char* controllerNames[] = {"LINEAR", "ANGULAR"};
-        constexpr std::int32_t columnX[] = {8, 248};
+        constexpr std::int32_t columnX[] = {128, 300};
         constexpr std::int32_t rowY[] = {82, 122};
         constexpr std::uint8_t gainsToShow[] = {0, 2};
         const lv_color_t white = lv_color_hex(0xFFFFFF);
@@ -200,7 +235,7 @@ void openPidTuner(lv_event_t* event) {
                 pidGainLabels[controllerIndex][gainRow] = lv_label_create(pidTunerScreen);
                 lv_obj_set_pos(pidGainLabels[controllerIndex][gainRow], columnX[controllerIndex],
                                rowY[gainRow] + 10);
-                lv_obj_set_width(pidGainLabels[controllerIndex][gainRow], 78);
+                lv_obj_set_width(pidGainLabels[controllerIndex][gainRow], 56);
                 lv_obj_set_style_text_font(pidGainLabels[controllerIndex][gainRow],
                                            &lv_font_montserrat_12, LV_PART_MAIN);
                 lv_obj_set_style_text_color(pidGainLabels[controllerIndex][gainRow], white,
@@ -211,14 +246,14 @@ void openPidTuner(lv_event_t* event) {
                         controllerIndex == 1, gainsToShow[gainRow], direction == 1
                     };
                     lv_obj_t* button = lv_button_create(pidTunerScreen);
-                    lv_obj_set_size(button, 70, 34);
-                    lv_obj_set_pos(button, columnX[controllerIndex] + 82 + direction * 72,
+                    lv_obj_set_size(button, 54, 34);
+                    lv_obj_set_pos(button, columnX[controllerIndex] + 58 + direction * 56,
                                    rowY[gainRow]);
                     lv_obj_set_style_bg_color(button, white, LV_PART_MAIN);
                     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
                     lv_obj_set_style_radius(button, 5, LV_PART_MAIN);
                     lv_obj_t* label = lv_label_create(button);
-                    lv_label_set_text(label, direction == 0 ? "DECREASE" : "INCREASE");
+                    lv_label_set_text(label, direction == 0 ? "DEC" : "INC");
                     lv_obj_set_style_text_font(label, &lv_font_montserrat_12, LV_PART_MAIN);
                     lv_obj_set_style_text_color(label, black, LV_PART_MAIN);
                     lv_obj_center(label);
@@ -232,7 +267,7 @@ void openPidTuner(lv_event_t* event) {
         for (std::uint8_t i = 0; i < 3; ++i) {
             lv_obj_t* button = lv_button_create(pidTunerScreen);
             lv_obj_set_size(button, 78, 28);
-            lv_obj_set_pos(button, 72 + i * 84, 169);
+            lv_obj_set_pos(button, 128 + i * 84, 169);
             lv_obj_t* label = lv_label_create(button);
             lv_label_set_text(label, stepNames[i]);
             lv_obj_center(label);
@@ -247,10 +282,82 @@ void openPidTuner(lv_event_t* event) {
         lv_label_set_text(backLabel, "Back");
         lv_obj_center(backLabel);
         lv_obj_add_event_cb(backButton, returnFromPidTuner, LV_EVENT_CLICKED, nullptr);
+        addNavigationSidebar(pidTunerScreen, 2);
     }
 
     refreshPidTunerValues();
     lv_screen_load(pidTunerScreen);
+}
+
+void addNavigationSidebar(lv_obj_t* screen, std::uint8_t pageIndex) {
+    lv_obj_t* rail = lv_obj_create(screen);
+    lv_obj_set_size(rail, 120, lv_obj_get_height(screen));
+    lv_obj_set_pos(rail, 0, 0);
+    lv_obj_set_style_bg_color(rail, lv_color_hex(0x000000), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(rail, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(rail, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(rail, 0, LV_PART_MAIN);
+    lv_obj_remove_flag(rail, LV_OBJ_FLAG_SCROLLABLE);
+
+    const char* names[] = {"POSE", "PID", "AUTOS"};
+    lv_event_cb_t callbacks[] = {
+        [](lv_event_t* event) {
+            lv_event_stop_bubbling(event);
+            if (motorTemperatureTimer != nullptr) {
+                lv_timer_pause(motorTemperatureTimer);
+            }
+            if (matrixRainScreen == nullptr) {
+                createMatrixRainScreen();
+                return;
+            }
+            if (matrixRainTimer != nullptr) {
+                lv_timer_resume(matrixRainTimer);
+            }
+            lv_screen_load(matrixRainScreen);
+        },
+        [](lv_event_t* event) {
+            if (lv_screen_active() == pidTunerScreen) {
+                lv_event_stop_bubbling(event);
+            } else {
+                openPidTuner(event);
+            }
+        },
+        [](lv_event_t* event) {
+            lv_event_stop_bubbling(event);
+            if (matrixRainTimer != nullptr) {
+                lv_timer_pause(matrixRainTimer);
+            }
+            if (motorTemperatureTimer != nullptr) {
+                lv_timer_pause(motorTemperatureTimer);
+            }
+            lv_screen_load(autonSelectorScreen);
+        }
+    };
+
+    for (std::uint8_t i = 0; i < 3; ++i) {
+        lv_obj_t* button = lv_button_create(rail);
+        lv_obj_set_size(button, 112, 38);
+        lv_obj_set_pos(button, 4, 28 + i * 54);
+        lv_obj_set_style_bg_color(button, lv_color_hex(0x000000), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_border_color(button, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+        lv_obj_set_style_border_width(button, 1, LV_PART_MAIN);
+        lv_obj_set_style_radius(button, 5, LV_PART_MAIN);
+        lv_obj_add_event_cb(button, callbacks[i], LV_EVENT_CLICKED, nullptr);
+
+        lv_obj_t* label = lv_label_create(button);
+        lv_label_set_text(label, names[i]);
+        lv_obj_set_style_text_color(label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+        lv_obj_set_style_text_font(label, &lv_font_montserrat_12, LV_PART_MAIN);
+        lv_obj_center(label);
+
+        if (i == 1) {
+            pidNavigationButtons[pageIndex] = button;
+            if (pidTunerDisabledForCompetition.load()) {
+                lv_obj_add_flag(button, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+    }
 }
 
 void onAutonRoutineSelected(lv_event_t* event) {
@@ -338,6 +445,11 @@ void disablePidTunerForCompetitionSwitch() {
     if (matrixPidTunerButton != nullptr) {
         lv_obj_add_flag(matrixPidTunerButton, LV_OBJ_FLAG_HIDDEN);
     }
+    for (lv_obj_t* button : pidNavigationButtons) {
+        if (button != nullptr) {
+            lv_obj_add_flag(button, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
     if (lv_screen_active() == pidTunerScreen) {
         lv_screen_load(pidTunerReturnScreen != nullptr
             ? pidTunerReturnScreen : autonSelectorScreen);
@@ -369,9 +481,7 @@ void updateSelectorRain(lv_timer_t*) {
 
         lv_obj_set_y(stream.label, stream.y);
         lv_obj_set_style_text_color(
-            stream.label,
-            rainTextColorAtY(stream.y + stream.height / 2, selectorScreenHeight),
-            LV_PART_MAIN);
+            stream.label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
     }
 }
 
@@ -497,35 +607,8 @@ void updateMatrixRain(lv_timer_t*) {
         }
         lv_obj_set_y(stream.label, stream.y);
         lv_obj_set_style_text_color(
-            stream.label,
-            rainTextColorAtY(stream.y + stream.height / 2, matrixScreenHeight),
-            LV_PART_MAIN);
+            stream.label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
     }
-}
-
-void returnToAutonSelector(lv_event_t*) {
-    if (autonSelectorScreen == nullptr) return;
-
-    if (matrixRainTimer != nullptr) {
-        lv_timer_pause(matrixRainTimer);
-    }
-    if (selectorUiRevealed) {
-        for (std::uint8_t i = 0; i < 3; ++i) {
-            lv_obj_set_style_opa(autonButtons[i], LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_style_opa(autonButtonLabels[i], LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_style_opa(poseLabels[i], LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_pos(autonButtons[i], selectorCenteredButtonX(),
-                           selectorAutoButtonY(i));
-        }
-        lv_obj_set_style_opa(selectorLiftHeightLabel, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_pos(selectorTempsButton, selectorSideButtonLeftX(90),
-                       selectorAutoButtonY(1) + 3);
-        if (selectorPidTunerButton != nullptr) {
-            lv_obj_set_pos(selectorPidTunerButton, selectorSideButtonRightX(),
-                           selectorAutoButtonY(1) + 3);
-        }
-    }
-    lv_screen_load(autonSelectorScreen);
 }
 
 void returnFromMotorTemperatureScreen(lv_event_t*) {
@@ -563,7 +646,7 @@ void addMotorTemperatureButton(lv_obj_t* screen, bool aboveAutonButtons) {
         lv_obj_add_flag(button, LV_OBJ_FLAG_HIDDEN);
     } else {
         matrixTempsButton = button;
-        lv_obj_set_pos(button, 8, 50);
+        lv_obj_set_pos(button, 128, 50);
     }
 
     lv_obj_t* label = lv_label_create(button);
@@ -721,15 +804,11 @@ void createMatrixRainScreen() {
     lv_obj_t* screen = lv_obj_create(nullptr);
     matrixRainScreen = screen;
     const lv_color_t black = lv_color_hex(0x000000);
-    lv_obj_set_style_bg_color(screen, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
-    lv_obj_set_style_bg_grad_color(screen, black, LV_PART_MAIN);
-    lv_obj_set_style_bg_grad_dir(screen, LV_GRAD_DIR_VER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(screen, black, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_set_style_radius(screen, 0, LV_PART_MAIN);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(screen, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(screen, returnToAutonSelector, LV_EVENT_CLICKED, nullptr);
 
     const std::int32_t screenWidth = lv_obj_get_width(screen);
     matrixScreenHeight = lv_obj_get_height(screen);
@@ -754,8 +833,7 @@ void createMatrixRainScreen() {
         const std::int32_t streamHeight = rows * 14;
         const std::int32_t startY = -static_cast<std::int32_t>(i % 12) * (streamHeight / 12);
         lv_obj_set_pos(stream, i * streamSpacing, startY);
-        lv_obj_set_style_text_color(
-            stream, rainTextColorAtY(startY + streamHeight / 2, matrixScreenHeight), LV_PART_MAIN);
+        lv_obj_set_style_text_color(stream, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
         matrixStreams[i] = {stream, startY, streamHeight, 2 + static_cast<std::int32_t>(i % 4)};
     }
 
@@ -765,7 +843,7 @@ void createMatrixRainScreen() {
         lv_obj_set_style_text_font(matrixPoseLabels[i], &lv_font_montserrat_16, LV_PART_MAIN);
         lv_obj_set_width(matrixPoseLabels[i], 180);
         lv_obj_set_style_text_align(matrixPoseLabels[i], LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-        lv_obj_set_pos(matrixPoseLabels[i], (screenWidth - 180) / 2,
+        lv_obj_set_pos(matrixPoseLabels[i], (screenWidth + 120 - 180) / 2,
                        matrixScreenHeight / 2 + 58 + static_cast<std::int32_t>(i) * 20);
     }
     matrixLiftHeightLabel = lv_label_create(screen);
@@ -773,14 +851,14 @@ void createMatrixRainScreen() {
     lv_obj_set_style_text_font(matrixLiftHeightLabel, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_width(matrixLiftHeightLabel, 180);
     lv_obj_set_style_text_align(matrixLiftHeightLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_obj_set_pos(matrixLiftHeightLabel, (screenWidth - 180) / 2,
+    lv_obj_set_pos(matrixLiftHeightLabel, (screenWidth + 120 - 180) / 2,
                    matrixScreenHeight / 2 + 38);
     updatePoseLabels(nullptr);
+    addNavigationSidebar(screen, 1);
     addMotorTemperatureButton(screen, false);
-    addPidTunerButton(screen);
 
     lv_screen_load(screen);
-    constexpr std::int32_t tempsTargetX = 8;
+    constexpr std::int32_t tempsTargetX = 128;
     lv_obj_set_x(matrixTempsButton, -96);
     lv_anim_t tempsAnimation;
     lv_anim_init(&tempsAnimation);
@@ -800,9 +878,7 @@ void createAutonSelector() {
     const lv_color_t black = lv_color_hex(0x000000);
     const lv_color_t white = lv_color_hex(0xFFFFFF);
 
-    lv_obj_set_style_bg_color(screen, white, LV_PART_MAIN);
-    lv_obj_set_style_bg_grad_color(screen, black, LV_PART_MAIN);
-    lv_obj_set_style_bg_grad_dir(screen, LV_GRAD_DIR_VER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(screen, black, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_add_flag(screen, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(screen, revealSelectorUi, LV_EVENT_CLICKED, nullptr);
@@ -831,9 +907,7 @@ void createAutonSelector() {
                        static_cast<std::int32_t>(column) * (screenWidth - 8) /
                            (selectorRainStreamCount - 1),
                        startY);
-        lv_obj_set_style_text_color(
-            streamLabel, rainTextColorAtY(startY + streamHeight / 2, selectorScreenHeight),
-            LV_PART_MAIN);
+        lv_obj_set_style_text_color(streamLabel, white, LV_PART_MAIN);
         selectorRainStreams[column] = {
             streamLabel, startY, streamHeight, 2 + static_cast<std::int32_t>(column % 3)
         };
@@ -897,78 +971,148 @@ void createAutonSelector() {
 void updateSimpleAutonScreen(lv_timer_t*) {
     disablePidTunerForCompetitionSwitch();
     autonScreenTransitionRequested.exchange(false);
+    if (lv_screen_active() != autonSelectorScreen) return;
+
+    for (SelectorRainStream& stream : selectorRainStreams) {
+        stream.y += stream.speed;
+        if (stream.y >= selectorScreenHeight) {
+            stream.y = -stream.height;
+        }
+        lv_obj_set_y(stream.label, stream.y);
+    }
+}
+
+void styleAutonChoice(lv_obj_t* button, lv_obj_t* label, bool selected) {
+    const lv_color_t background = lv_color_hex(selected ? 0xFFFFFF : 0x000000);
+    const lv_color_t foreground = lv_color_hex(selected ? 0x000000 : 0xFFFFFF);
+    lv_obj_set_style_bg_color(button, background, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_color(button, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+    lv_obj_set_style_border_width(button, 1, LV_PART_MAIN);
+    lv_obj_set_style_text_color(label, foreground, LV_PART_MAIN);
+}
+
+void refreshAutonSelectorChoices() {
+    const std::uint8_t activeIndex =
+        activeAutonCategory == AutonCategory::QUALS ? 0 : 1;
+    for (std::uint8_t i = 0; i < 2; ++i) {
+        styleAutonChoice(autonCategoryButtons[i], autonCategoryLabels[i], i == activeIndex);
+    }
+    for (std::uint8_t i = 0; i < 4; ++i) {
+        lv_label_set_text(autonChoiceLabels[i], autonChoiceNames[activeIndex][i]);
+        displayedAutonChoices[i] = {activeAutonCategory, i};
+        const bool selected = activeAutonCategory == selectedAutonCategory &&
+                              i == selectedAutonChoice;
+        styleAutonChoice(autonChoiceButtons[i], autonChoiceLabels[i], selected);
+    }
+}
+
+void selectAutonCategory(lv_event_t* event) {
+    lv_event_stop_bubbling(event);
+    const auto* category =
+        static_cast<const AutonCategory*>(lv_event_get_user_data(event));
+    if (category == nullptr) return;
+    activeAutonCategory = *category;
+    refreshAutonSelectorChoices();
+}
+
+void selectAutonChoice(lv_event_t* event) {
+    lv_event_stop_bubbling(event);
+    const auto* selection =
+        static_cast<const AutonChoiceSelection*>(lv_event_get_user_data(event));
+    if (selection == nullptr || selection->index >= 4) return;
+
+    activeAutonCategory = selection->category;
+    selectedAutonCategory = selection->category;
+    selectedAutonChoice = selection->index;
+    const std::uint8_t categoryIndex =
+        selection->category == AutonCategory::QUALS ? 0 : 1;
+    selectedAutonRoutine.store(autonChoiceRoutes[categoryIndex][selection->index]);
+    refreshAutonSelectorChoices();
 }
 
 void createSimpleAutonSelector() {
     lv_obj_t* screen = lv_obj_create(nullptr);
     autonSelectorScreen = screen;
     selectorUiRevealed = false;
-    lv_obj_set_style_bg_color(screen, lv_color_hex(0x000000), LV_PART_MAIN);
+    const lv_color_t black = lv_color_hex(0x000000);
+    const lv_color_t white = lv_color_hex(0xFFFFFF);
+    lv_obj_set_style_bg_color(screen, black, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
-    const char* buttonNames[] = {"Close", "Far", "Skills"};
-    const char* poseNames[] = {"X", "Y", "Theta"};
     const std::int32_t screenWidth = lv_obj_get_width(screen);
-    constexpr std::int32_t buttonWidth = 120;
-    constexpr std::int32_t buttonGap = 16;
-    constexpr std::int32_t buttonHeight = 40;
-    const std::int32_t buttonStartX =
-        (screenWidth - 3 * buttonWidth - 2 * buttonGap) / 2;
-    constexpr std::int32_t buttonY = 100;
-    constexpr std::int32_t poseLabelWidth = 140;
-    constexpr std::int32_t poseLabelY = 34;
-    const lv_color_t black = lv_color_hex(0x000000);
-    const lv_color_t white = lv_color_hex(0xFFFFFF);
-    const AutonRoutine selectedRoutine = selectedAutonRoutine.load();
-
-    for (std::uint8_t i = 0; i < 3; ++i) {
-        poseLabels[i] = lv_label_create(screen);
-        lv_label_set_text(poseLabels[i], poseNames[i]);
-        lv_obj_set_width(poseLabels[i], poseLabelWidth);
-        lv_obj_set_style_text_font(poseLabels[i], &lv_font_montserrat_16, LV_PART_MAIN);
-        lv_obj_set_style_text_align(poseLabels[i], LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-        lv_obj_set_style_text_color(poseLabels[i], white, LV_PART_MAIN);
-        lv_obj_set_pos(poseLabels[i],
-                       i * (screenWidth / 3) + (screenWidth / 3 - poseLabelWidth) / 2,
-                       poseLabelY);
-
-        autonButtons[i] = lv_button_create(screen);
-        lv_obj_add_flag(autonButtons[i], LV_OBJ_FLAG_CHECKABLE);
-        lv_obj_set_size(autonButtons[i], buttonWidth, buttonHeight);
-        lv_obj_set_pos(autonButtons[i], buttonStartX + i * (buttonWidth + buttonGap), buttonY);
-        lv_obj_set_style_bg_color(autonButtons[i], black, LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(autonButtons[i], LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(
-            autonButtons[i], white,
-            static_cast<lv_style_selector_t>(LV_PART_MAIN) |
-                static_cast<lv_style_selector_t>(LV_STATE_CHECKED));
-        lv_obj_set_style_radius(autonButtons[i], 6, LV_PART_MAIN);
-        lv_obj_set_style_border_width(autonButtons[i], 1, LV_PART_MAIN);
-        lv_obj_set_style_border_color(autonButtons[i], white, LV_PART_MAIN);
-        lv_obj_add_event_cb(
-            autonButtons[i], onAutonRoutineSelected, LV_EVENT_CLICKED, &autonRoutineOptions[i]);
-
-        autonButtonLabels[i] = lv_label_create(autonButtons[i]);
-        lv_label_set_text(autonButtonLabels[i], buttonNames[i]);
-        lv_obj_set_style_text_color(
-            autonButtonLabels[i], selectedRoutine == autonRoutineOptions[i] ? black : white,
-            LV_PART_MAIN);
-        lv_obj_center(autonButtonLabels[i]);
-        if (selectedRoutine == autonRoutineOptions[i]) {
-            lv_obj_add_state(autonButtons[i], LV_STATE_CHECKED);
+    selectorScreenHeight = lv_obj_get_height(screen);
+    std::uint32_t randomState = 0x007B007U;
+    constexpr std::int32_t rainRows = 32;
+    for (std::uint8_t column = 0; column < selectorRainStreamCount; ++column) {
+        char digits[rainRows * 2 + 1]{};
+        for (std::int32_t row = 0; row < rainRows; ++row) {
+            randomState = randomState * 1664525U + 1013904223U;
+            digits[row * 2] = ((randomState >> 31) & 1U) ? '1' : '0';
+            digits[row * 2 + 1] = '\n';
         }
+
+        const std::int32_t streamHeight = rainRows * 14;
+        const std::int32_t startY = -static_cast<std::int32_t>(column % 8) *
+                                    (streamHeight / 8);
+        lv_obj_t* stream = lv_label_create(screen);
+        lv_label_set_text(stream, digits);
+        lv_obj_set_style_text_font(stream, &lv_font_montserrat_12, LV_PART_MAIN);
+        lv_obj_set_style_text_line_space(stream, 1, LV_PART_MAIN);
+        lv_obj_set_style_text_color(stream, white, LV_PART_MAIN);
+        lv_obj_set_pos(stream,
+                       static_cast<std::int32_t>(column) * (screenWidth - 8) /
+                           (selectorRainStreamCount - 1),
+                       startY);
+        selectorRainStreams[column] = {
+            stream, startY, streamHeight, 2 + static_cast<std::int32_t>(column % 3)
+        };
     }
 
+    addNavigationSidebar(screen, 0);
+
+    const std::int32_t contentX = 128;
+    const std::int32_t contentWidth = screenWidth - contentX - 8;
+    constexpr std::int32_t buttonGap = 10;
+    const std::int32_t buttonWidth = (contentWidth - buttonGap) / 2;
+    constexpr std::int32_t tabY = 8;
+    constexpr std::int32_t tabHeight = 34;
+    constexpr std::int32_t choiceHeight = 48;
+    constexpr std::int32_t choiceY[] = {58, 122};
+
+    for (std::uint8_t i = 0; i < 2; ++i) {
+        autonCategoryButtons[i] = lv_button_create(screen);
+        lv_obj_set_size(autonCategoryButtons[i], buttonWidth, tabHeight);
+        lv_obj_set_pos(autonCategoryButtons[i],
+                       contentX + i * (buttonWidth + buttonGap), tabY);
+        autonCategoryLabels[i] = lv_label_create(autonCategoryButtons[i]);
+        lv_label_set_text(autonCategoryLabels[i], i == 0 ? "QUALS" : "ELIMS");
+        lv_obj_center(autonCategoryLabels[i]);
+        lv_obj_add_event_cb(autonCategoryButtons[i], selectAutonCategory, LV_EVENT_CLICKED,
+                            &autonCategories[i]);
+    }
+
+    for (std::uint8_t i = 0; i < 4; ++i) {
+        const std::int32_t column = i % 2;
+        const std::int32_t row = i / 2;
+        autonChoiceButtons[i] = lv_button_create(screen);
+        lv_obj_set_size(autonChoiceButtons[i], buttonWidth, choiceHeight);
+        lv_obj_set_pos(autonChoiceButtons[i],
+                       contentX + column * (buttonWidth + buttonGap), choiceY[row]);
+        autonChoiceLabels[i] = lv_label_create(autonChoiceButtons[i]);
+        lv_obj_center(autonChoiceLabels[i]);
+        lv_obj_add_event_cb(autonChoiceButtons[i], selectAutonChoice, LV_EVENT_CLICKED,
+                            &displayedAutonChoices[i]);
+    }
+
+    activeAutonCategory = AutonCategory::QUALS;
+    selectedAutonCategory = AutonCategory::QUALS;
+    selectedAutonChoice = 0;
+    selectedAutonRoutine.store(autonChoiceRoutes[0][0]);
+    refreshAutonSelectorChoices();
     updatePoseLabels(nullptr);
     lv_timer_create(updatePoseLabels, 100, nullptr);
-
-    addPidTunerButton(screen);
-    if (selectorPidTunerButton != nullptr) {
-        lv_obj_set_pos(selectorPidTunerButton, (lv_obj_get_width(screen) - 76) / 2, 190);
-        lv_obj_remove_flag(selectorPidTunerButton, LV_OBJ_FLAG_HIDDEN);
-    }
-
     lv_timer_create(updateSimpleAutonScreen, 30, nullptr);
     lv_screen_load(screen);
 }
@@ -977,8 +1121,8 @@ void createSimpleAutonSelector() {
 
 void initialize() {
     // Keep one line active: use the other to switch between the current screen and the simple one.
-    // createAutonSelector();
-    createSimpleAutonSelector();
+     createAutonSelector();
+    //createSimpleAutonSelector();
 }
 
 void requestAutonScreenTransition() {

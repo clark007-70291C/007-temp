@@ -39,7 +39,6 @@ void updatePositionControl() {
     if (resetPid.exchange(false)) {
         pid.reset();
     }
-
     const double position = rotation.get_position();
     const double error = (targetCentiDegrees.load() - position) / 100.0;
     const double requestedPower = std::abs(error) < 0.5 ? 0 : pid.update(error);
@@ -54,6 +53,7 @@ void updatePositionControl() {
 }
 
 } // namespace
+
 
 void initialize() {
     motors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
