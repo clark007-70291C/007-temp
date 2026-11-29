@@ -11,6 +11,9 @@ pros c fetch 007Temp@1.0.0.zip
 pros c apply 007Temp
 ```
 
+`pros c fetch` downloads the template into the PROS local template registry.
+`pros c apply` installs it into the current PROS project.
+
 Create or refresh the package:
 
 ```bash
@@ -22,6 +25,56 @@ pros c create-template . 007Temp 1.0.0 \
 ```
 
 The template requires LemLib and the project symbols used by `src/Autonomous.cpp`: `controller`, `RAT`, `TOGGLE`, and `chassis`.
+
+## Installing the Repository
+
+This is a PROS project for a VEX V5 robot. Choose any of the following methods.
+
+### Option 1: Git Bash
+
+1. Install [Git for Windows](https://git-scm.com/download/win). Git Bash is included.
+2. Open Git Bash.
+3. Choose a folder such as Documents:
+
+```bash
+cd ~/Documents
+```
+
+4. Clone the repository and enter it:
+
+```bash
+git clone https://github.com/clark007-70291C/007-temp.git
+cd 007-temp
+```
+
+### Option 2: PowerShell
+
+```powershell
+Set-Location "$HOME\Documents"
+git clone https://github.com/clark007-70291C/007-temp.git
+Set-Location "007-temp"
+```
+
+Install Git for Windows first if `git` is not recognized.
+
+### Option 3: Command Prompt
+
+```cmd
+cd /d "%USERPROFILE%\Documents"
+git clone https://github.com/clark007-70291C/007-temp.git
+cd 007-temp
+```
+
+Install Git for Windows first if `git` is not recognized.
+
+### Option 4: Download a ZIP
+
+1. Open [the GitHub repository](https://github.com/clark007-70291C/007-temp).
+2. Select **Code**, then **Download ZIP**.
+3. Extract the ZIP to a folder such as Documents.
+4. Open the extracted folder in Visual Studio Code. It should contain `project.pros`.
+
+This method does not require Git, but it cannot use `git pull` to receive updates.
 
 ## Project Setup
 
