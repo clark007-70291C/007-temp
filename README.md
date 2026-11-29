@@ -115,7 +115,9 @@ The Brain screen selects which autonomous function to run. Add the route to `aut
 
 
 ## Installing and Running the Project
-
+Download the needed file and then apply it use these lines
+pros c fetch 007Temp@1.0.0.zip
+pros c apply 007Temp
 This is a PROS project for a VEX V5 robot. You can get a local copy with Git Bash, another Windows terminal, or by downloading the project as a ZIP file.
 
 ### Option 1: Install Git Bash, then clone the project
