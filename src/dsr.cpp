@@ -14,10 +14,10 @@ constexpr float millimetersPerInch = 25.4f;
 constexpr std::int32_t invalidDistance = 9999;
 
 // Set an unused sensor's port to 0; each configured sensor needs a unique port.
-#define DSR_EAST_PORT 2
+#define DSR_EAST_PORT 1
 #define DSR_WEST_PORT 0
 #define DSR_NORTH_PORT 0
-#define DSR_SOUTH_PORT 3
+#define DSR_SOUTH_PORT 7
 
 #if DSR_EAST_PORT > 0
 pros::Distance eastDistanceSensor(DSR_EAST_PORT);
@@ -66,10 +66,10 @@ constexpr ResetConfig resetConfig{
     0.0f,   // west wall X (unused)
     0.0f,   // north wall Y (unused)
     -72.0f, // south wall Y
-    0.0f,   // east sensor offset from the robot center
+    -5.5f,   // east sensor offset from the robot center
     0.0f,   // west sensor offset from the robot center
     0.0f,   // north sensor offset from the robot center
-    0.0f    // south sensor offset from the robot center
+    2.0f    // south sensor offset from the robot center
 };
 
 bool readDistanceInches(pros::Distance* sensor, float& distanceInches) {

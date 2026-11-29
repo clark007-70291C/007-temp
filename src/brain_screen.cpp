@@ -8,6 +8,8 @@
 #include "liblvgl/widgets/bar/lv_bar.h"
 #include "liblvgl/widgets/button/lv_button.h"
 #include "liblvgl/widgets/label/lv_label.h"
+#include "pros/rtos.hpp"
+#include <array>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -45,7 +47,23 @@ lv_obj_t* pidNavigationButtons[3]{};
 std::atomic<bool> pidTunerDisabledForCompetition{false};
 lv_obj_t* pidPoseLabels[3]{};
 lv_obj_t* pidGainLabels[2][2]{};
+lv_obj_t* angularAutoTuneButtonLabel = nullptr;
+lv_obj_t* angularAutoTuneStatusLabel = nullptr;
 float pidTunerStep = 0.1f;
+enum class AngularAutoTuneState : std::uint8_t {
+    IDLE,
+    RUNNING,
+    COMPLETE,
+    CANCELLED,
+    FAILED
+};
+std::atomic<AngularAutoTuneState> angularAutoTuneState{AngularAutoTuneState::IDLE};
+std::atomic<bool> angularAutoTuneRequested{false};
+std::atomic<bool> angularAutoTuneActive{false};
+std::atomic<bool> angularAutoTuneCancelRequested{false};
+std::atomic<std::int32_t> angularAutoTuneProgress{0};
+std::atomic<float> angularAutoTuneBestKp{0};
+std::atomic<float> angularAutoTuneBestKd{0};
 struct PidGainControl {
     bool angular;
     std::uint8_t gain;
@@ -155,6 +173,7 @@ void refreshPidTunerValues() {
 
 void changePidGain(lv_event_t* event) {
     lv_event_stop_bubbling(event);
+    if (angularAutoTuneActive.load()) return;
     const auto* control = static_cast<const PidGainControl*>(lv_event_get_user_data(event));
     if (control == nullptr || control->gain > 2) return;
 
@@ -172,8 +191,169 @@ void changePidGain(lv_event_t* event) {
 
 void setPidTunerStep(lv_event_t* event) {
     lv_event_stop_bubbling(event);
+    if (angularAutoTuneActive.load()) return;
     const auto* step = static_cast<const float*>(lv_event_get_user_data(event));
     if (step != nullptr) pidTunerStep = *step;
+}
+
+float normalizeHeading(float heading) {
+    while (heading < 0) heading += 360;
+    while (heading >= 360) heading -= 360;
+    return heading;
+}
+
+float headingError(float target, float current) {
+    float error = normalizeHeading(target - current + 180) - 180;
+    return error;
+}
+
+void setAngularGains(float kP, float kD) {
+    angularController.kP = kP;
+    angularController.kI = 0;
+    angularController.kD = kD;
+    chassis.angularPID.setGains(kP, 0, kD);
+}
+
+struct AngularTurnResult {
+    float finalError;
+    float overshoot;
+    std::uint32_t elapsedMs;
+    bool timedOut;
+};
+
+AngularTurnResult runAngularTurn(float targetHeading) {
+    constexpr std::int32_t turnTimeoutMs = 1800;
+    const float startingHeading = normalizeHeading(chassis.getPose().theta);
+    const float direction = headingError(targetHeading, startingHeading) >= 0 ? 1.0f : -1.0f;
+    const std::uint32_t startTime = pros::millis();
+    float overshoot = 0;
+    bool sawMotion = false;
+    chassis.turnToHeading(targetHeading, turnTimeoutMs, {.maxSpeed = 40});
+
+    while (true) {
+        const bool moving = chassis.isInMotion();
+        sawMotion = sawMotion || moving;
+        const float error = headingError(targetHeading, chassis.getPose().theta);
+        const float directedError = direction * error;
+        if (directedError < 0) {
+            overshoot = std::max(overshoot, -directedError);
+        }
+
+        const std::uint32_t elapsedMs = pros::millis() - startTime;
+        if (angularAutoTuneCancelRequested.load()) {
+            chassis.cancelAllMotions();
+            return {std::abs(error), overshoot, elapsedMs, false};
+        }
+        if (sawMotion && !moving) {
+            return {std::abs(error), overshoot, elapsedMs,
+                    elapsedMs >= static_cast<std::uint32_t>(turnTimeoutMs)};
+        }
+        if (elapsedMs >= static_cast<std::uint32_t>(turnTimeoutMs + 100)) {
+            chassis.cancelAllMotions();
+            return {std::abs(error), overshoot, elapsedMs, true};
+        }
+        pros::delay(10);
+    }
+}
+
+void runAngularAutoTune() {
+    struct Candidate {
+        float kP;
+        float kD;
+    };
+    constexpr float testTurnDegrees = 90.0f;
+    constexpr float failedRunPenalty = 50.0f;
+    const float originalKp = chassis.angularPID.getKP();
+    const float originalKd = chassis.angularPID.getKD();
+    const float kPStep = std::max(0.2f, std::abs(originalKp) * 0.25f);
+    const float kDStep = std::max(5.0f, std::abs(originalKd) * 0.25f);
+    const float kPValues[] = {
+        std::max(0.0f, originalKp - kPStep),
+        originalKp,
+        originalKp + kPStep
+    };
+    const float kDValues[] = {
+        std::max(0.0f, originalKd - kDStep),
+        originalKd,
+        originalKd + kDStep
+    };
+    std::array<Candidate, 9> candidates{};
+    std::size_t candidateIndex = 0;
+    for (float kP : kPValues) {
+        for (float kD : kDValues) {
+            candidates[candidateIndex++] = {kP, kD};
+        }
+    }
+
+    float bestKp = originalKp;
+    float bestKd = originalKd;
+    double bestScore = 1e9;
+
+    if (pros::competition::is_connected() || chassis.isInMotion()) {
+        angularAutoTuneState.store(AngularAutoTuneState::FAILED);
+        angularAutoTuneActive.store(false);
+        return;
+    }
+
+    angularAutoTuneState.store(AngularAutoTuneState::RUNNING);
+    angularAutoTuneProgress.store(0);
+
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        if (angularAutoTuneCancelRequested.load()) break;
+
+        setAngularGains(candidates[i].kP, candidates[i].kD);
+        const float initialHeading = normalizeHeading(chassis.getPose().theta);
+        const float targetHeading = normalizeHeading(initialHeading + testTurnDegrees);
+
+        const AngularTurnResult outward = runAngularTurn(targetHeading);
+        if (angularAutoTuneCancelRequested.load()) break;
+        const AngularTurnResult returning = runAngularTurn(initialHeading);
+
+        const double score = outward.finalError + returning.finalError +
+            2.0 * (outward.overshoot + returning.overshoot) +
+            (outward.elapsedMs + returning.elapsedMs) / 1000.0 +
+            (outward.timedOut ? failedRunPenalty : 0.0) +
+            (returning.timedOut ? failedRunPenalty : 0.0);
+        if (score < bestScore) {
+            bestScore = score;
+            bestKp = candidates[i].kP;
+            bestKd = candidates[i].kD;
+        }
+        angularAutoTuneProgress.store(static_cast<std::int32_t>(i + 1));
+    }
+
+    if (angularAutoTuneCancelRequested.load()) {
+        setAngularGains(originalKp, originalKd);
+        angularAutoTuneState.store(AngularAutoTuneState::CANCELLED);
+    } else if (bestScore >= failedRunPenalty) {
+        setAngularGains(originalKp, originalKd);
+        angularAutoTuneState.store(AngularAutoTuneState::FAILED);
+    } else {
+        setAngularGains(bestKp, bestKd);
+        angularAutoTuneBestKp.store(bestKp);
+        angularAutoTuneBestKd.store(bestKd);
+        angularAutoTuneState.store(AngularAutoTuneState::COMPLETE);
+    }
+
+    angularAutoTuneActive.store(false);
+}
+
+void requestAngularAutoTune(lv_event_t* event) {
+    lv_event_stop_bubbling(event);
+    if (angularAutoTuneActive.load()) {
+        angularAutoTuneCancelRequested.store(true);
+        return;
+    }
+    if (pros::competition::is_connected() || chassis.isInMotion()) {
+        angularAutoTuneState.store(AngularAutoTuneState::FAILED);
+        return;
+    }
+
+    angularAutoTuneCancelRequested.store(false);
+    angularAutoTuneProgress.store(0);
+    angularAutoTuneActive.store(true);
+    angularAutoTuneState.store(AngularAutoTuneState::RUNNING);
+    angularAutoTuneRequested.store(true);
 }
 
 void returnFromPidTuner(lv_event_t* event) {
@@ -274,6 +454,19 @@ void openPidTuner(lv_event_t* event) {
             lv_obj_add_event_cb(button, setPidTunerStep, LV_EVENT_CLICKED,
                                 &pidTunerSteps[i]);
         }
+
+        lv_obj_t* autoTuneButton = lv_button_create(pidTunerScreen);
+        lv_obj_set_size(autoTuneButton, 96, 28);
+        lv_obj_set_pos(autoTuneButton, 128, 204);
+        angularAutoTuneButtonLabel = lv_label_create(autoTuneButton);
+        lv_label_set_text(angularAutoTuneButtonLabel, "AUTO TUNE");
+        lv_obj_center(angularAutoTuneButtonLabel);
+        lv_obj_add_event_cb(autoTuneButton, requestAngularAutoTune, LV_EVENT_CLICKED, nullptr);
+
+        angularAutoTuneStatusLabel = lv_label_create(pidTunerScreen);
+        lv_obj_set_pos(angularAutoTuneStatusLabel, 232, 210);
+        lv_obj_set_width(angularAutoTuneStatusLabel, 160);
+        lv_label_set_text(angularAutoTuneStatusLabel, "Ready");
 
         lv_obj_t* backButton = lv_button_create(pidTunerScreen);
         lv_obj_set_size(backButton, 72, 28);
@@ -410,6 +603,36 @@ void updatePoseLabels(lv_timer_t*) {
     if (matrixLiftHeightLabel != nullptr) {
         lv_label_set_text_fmt(matrixLiftHeightLabel, "Lift: %d.%d in",
                               liftHeightMagnitude / 10, liftHeightMagnitude % 10);
+    }
+
+    if (angularAutoTuneButtonLabel != nullptr) {
+        lv_label_set_text(angularAutoTuneButtonLabel,
+                          angularAutoTuneActive.load() ? "STOP" : "AUTO TUNE");
+    }
+    if (angularAutoTuneStatusLabel != nullptr) {
+        switch (angularAutoTuneState.load()) {
+            case AngularAutoTuneState::RUNNING:
+                lv_label_set_text_fmt(angularAutoTuneStatusLabel, "Testing %d/9",
+                                      angularAutoTuneProgress.load());
+                break;
+            case AngularAutoTuneState::COMPLETE:
+                lv_label_set_text_fmt(angularAutoTuneStatusLabel, "Best P %.2f D %.1f",
+                                      angularAutoTuneBestKp.load(),
+                                      angularAutoTuneBestKd.load());
+                break;
+            case AngularAutoTuneState::CANCELLED:
+                lv_label_set_text(angularAutoTuneStatusLabel, "Cancelled");
+                break;
+            case AngularAutoTuneState::FAILED:
+                lv_label_set_text(angularAutoTuneStatusLabel, "Tune failed / busy");
+                break;
+            case AngularAutoTuneState::IDLE:
+                lv_label_set_text(angularAutoTuneStatusLabel, "Ready");
+                break;
+        }
+    }
+    if (!angularAutoTuneActive.load()) {
+        refreshPidTunerValues();
     }
 }
 
@@ -1123,10 +1346,23 @@ void initialize() {
     // Keep one line active: use the other to switch between the current screen and the simple one.
      createAutonSelector();
     //createSimpleAutonSelector();
+
+    static pros::Task angularAutoTuneTask([] {
+        while (true) {
+            if (angularAutoTuneRequested.exchange(false)) {
+                runAngularAutoTune();
+            }
+            pros::delay(20);
+        }
+    });
 }
 
 void requestAutonScreenTransition() {
     autonScreenTransitionRequested.store(true);
+}
+
+bool isAngularAutoTuning() {
+    return angularAutoTuneActive.load();
 }
 
 AutonRoutine getSelectedAutonRoutine() {

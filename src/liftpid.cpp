@@ -1,6 +1,5 @@
 #include "liftpid.hpp"
 
-#include "lemlib/pid.hpp"
 #include "pros/motor_group.hpp"
 #include "pros/rotation.hpp"
 #include "pros/rtos.hpp"
@@ -12,44 +11,79 @@
 namespace liftpid {
 namespace {
 //put the motors that u want to use the lift pid in here and the rotation sensor 
-pros::MotorGroup motors({14, -17}, pros::MotorGearset::blue);
-pros::Rotation rotation(-13);
-lemlib::PID pid(1, 0, 0.1);
+pros::MotorGroup motors({16, -17}, pros::MotorGearset::blue);
+pros::Rotation rotation(-15);
 
 std::atomic<double> targetCentiDegrees{0};
-std::atomic<double> commandedPower{0};
 std::atomic<bool> pidEnabled{false};
-std::atomic<bool> resetPid{false};
 std::atomic<bool> targetActive{false};
+std::atomic<bool> resetVelocity{true};
 bool isCoasting = false;
 
-constexpr double inchesPerMotorRevolution = 3.0 * 3.14159265358979323846;
-constexpr double bottomLimitInches = 0.0;
+// Provisional calibration: assumes two motor turns raise the lift 45 inches.
+constexpr double liftMaxHeightInches = 45.0;
+constexpr double motorRotationsToMaxHeight = 0.75;
+constexpr double motorGearTeeth = 20.0;
+constexpr double liftGearTeeth = 60.0;
+constexpr double liftGearRotationsToMaxHeight =
+    motorRotationsToMaxHeight * motorGearTeeth / liftGearTeeth;
+constexpr double inchesPerLiftGearRevolution =
+    liftMaxHeightInches / liftGearRotationsToMaxHeight;
 constexpr double coastThresholdInches = 5.0;
+constexpr double positionGain = 12.0;
+constexpr double velocityDamping = 1.5;
+constexpr double velocityFilterFactor = 0.25;
+constexpr double targetToleranceDegrees = 1.0;
+constexpr double targetSettleVelocityDegreesPerSecond = 5.0;
 
 double inchesToCentiDegrees(double inches) {
-    return inches * 36000.0 / inchesPerMotorRevolution;
+    return inches * 36000.0 / inchesPerLiftGearRevolution;
 }
 
 double centiDegreesToInches(double centiDegrees) {
-    return centiDegrees * inchesPerMotorRevolution / 36000.0;
+    return centiDegrees * inchesPerLiftGearRevolution / 36000.0;
 }
 
 void updatePositionControl() {
-    if (resetPid.exchange(false)) {
-        pid.reset();
-    }
-    const double position = rotation.get_position();
-    const double error = (targetCentiDegrees.load() - position) / 100.0;
-    const double requestedPower = std::abs(error) < 0.5 ? 0 : pid.update(error);
-    const double currentPower = commandedPower.load();
-    constexpr double maxPowerChangePerCycle = 5;
-    const double change = std::clamp(
-        requestedPower - currentPower, -maxPowerChangePerCycle, maxPowerChangePerCycle);
-    const double appliedPower = currentPower + change;
+    static double previousPositionDegrees = 0;
+    static double filteredVelocityDegreesPerSecond = 0;
+    static std::uint32_t previousTime = 0;
 
-    motors.move(appliedPower);
-    commandedPower.store(appliedPower);
+    const std::uint32_t currentTime = pros::millis();
+    const double positionDegrees = rotation.get_position() / 100.0;
+    const bool reset = resetVelocity.exchange(false);
+    const double elapsedSeconds =
+        reset ? 0 : (currentTime - previousTime) / 1000.0;
+    const double measuredVelocityDegreesPerSecond =
+        elapsedSeconds > 0
+            ? (positionDegrees - previousPositionDegrees) / elapsedSeconds
+            : 0;
+    if (reset) {
+        filteredVelocityDegreesPerSecond = 0;
+    } else {
+        filteredVelocityDegreesPerSecond +=
+            velocityFilterFactor *
+            (measuredVelocityDegreesPerSecond -
+             filteredVelocityDegreesPerSecond);
+    }
+    previousPositionDegrees = positionDegrees;
+    previousTime = currentTime;
+
+    const double error =
+        targetCentiDegrees.load() / 100.0 - positionDegrees;
+    if (std::abs(error) < targetToleranceDegrees &&
+        std::abs(filteredVelocityDegreesPerSecond) <
+            targetSettleVelocityDegreesPerSecond) {
+        motors.move(0);
+        pidEnabled.store(false);
+        return;
+    }
+
+    const double requestedPower =
+        std::clamp(positionGain * error -
+                       velocityDamping * filteredVelocityDegreesPerSecond,
+                   -127.0, 127.0);
+    motors.move(static_cast<std::int32_t>(std::lround(requestedPower)));
 }
 
 } // namespace
@@ -68,12 +102,14 @@ void initialize() {
 }
 
 bool moveTo(double heightInches) {
-    if (!std::isfinite(heightInches) || heightInches < 0) {
+    if (!std::isfinite(heightInches)) {
         return false;
     }
 
+    motors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
+    isCoasting = false;
     targetCentiDegrees.store(inchesToCentiDegrees(heightInches));
-    resetPid.store(true);
+    resetVelocity.store(true);
     targetActive.store(true);
     pidEnabled.store(true);
     return true;
@@ -82,7 +118,7 @@ bool moveTo(double heightInches) {
 bool moveTo(Position preset) {
     switch (preset) {
         case BASE:   return moveTo(0.0);
-        case FIRST:  return moveTo(5.5);
+        case FIRST:  return moveTo(1.8);
         case SECOND: return moveTo(9.0);
         case THIRD:  return moveTo(13.5);
         case FOURTH: return moveTo(6.28);
@@ -93,7 +129,7 @@ bool moveTo(Position preset) {
     return false;
 }
 
-void manualControl(double power, bool overrideBottomLimit) {
+void manualControl(double power) {
     double limitedPower = std::clamp(power, -127.0, 127.0);
     if (limitedPower == 0 && targetActive.load()) {
         return;
@@ -106,42 +142,25 @@ void manualControl(double power, bool overrideBottomLimit) {
 
     const double position = rotation.get_position();
     const double heightInches = centiDegreesToInches(position);
-    const bool atBottomLimit = heightInches <= bottomLimitInches;
-    const bool shouldCoast =
-        std::abs(heightInches) < coastThresholdInches && !atBottomLimit;
+    const bool shouldCoast = std::abs(heightInches) < coastThresholdInches;
     if (shouldCoast != isCoasting) {
         motors.set_brake_mode_all(
             shouldCoast ? pros::E_MOTOR_BRAKE_COAST : pros::E_MOTOR_BRAKE_HOLD);
         isCoasting = shouldCoast;
     }
 
-    if (atBottomLimit && limitedPower < 0 && !overrideBottomLimit) {
-        limitedPower = 0;
-    }
-
     motors.move(limitedPower);
-    commandedPower.store(limitedPower);
-}
-
-void manualControl(double power) {
-    manualControl(power, false);
 }
 
 void manualControl(bool raiseButton, bool lowerButton) {
     const double power = raiseButton == lowerButton ? 0 : (raiseButton ? 127 : -127);
-    manualControl(power, false);
-}
-
-void manualControl(bool raiseButton, bool lowerButton, bool overrideBottomLimit) {
-    const double power = raiseButton == lowerButton ? 0 : (raiseButton ? 127 : -127);
-    manualControl(power, overrideBottomLimit);
+    manualControl(power);
 }
 
 void stop() {
     pidEnabled.store(false);
     targetActive.store(false);
     motors.move(0);
-    commandedPower.store(0);
 }
 
 void tarePosition() {
@@ -149,9 +168,8 @@ void tarePosition() {
     targetActive.store(false);
     rotation.set_position(0);
     targetCentiDegrees.store(0);
+    resetVelocity.store(true);
     motors.move(0);
-    commandedPower.store(0);
-    resetPid.store(true);
 }
 
 double getPositionInches() {

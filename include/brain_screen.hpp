@@ -12,6 +12,7 @@ enum class AutonRoutine : std::uint8_t {
 
 void initialize();
 void requestAutonScreenTransition();
+bool isAngularAutoTuning();
 AutonRoutine getSelectedAutonRoutine();
 
 } // namespace brain_screen
